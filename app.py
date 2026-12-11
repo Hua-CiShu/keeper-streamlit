@@ -1,4 +1,4 @@
-# app.py —— Keeper 推理剧本工坊的 Streamlit 界面
+# 界面部分
 from time import monotonic
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
@@ -9,7 +9,7 @@ import rooms
 
 
 def tr(english, chinese):
-    # 界面语言切换，默认英文
+    # 中英文
     return chinese if st.session_state.get("language") == "zh" else english
 
 
@@ -22,7 +22,7 @@ def enter_room(code, token, solo=False):
     if solo:
         st.query_params.pop("room", None)
     else:
-        # 房间码写进 url，方便直接分享链接
+        # 分享链接
         st.query_params["room"] = code
     st.rerun()
 
@@ -111,7 +111,7 @@ def show_case(case):
 
 
 def editor(language):
-    # 写故事 + 生成案件 + 开房间，一条龙
+    # 故事 + 案件 + 开房间
     with st.form("story_editor"):
         story = st.text_area(
             tr("Your story", "你的故事"),
@@ -143,7 +143,6 @@ def editor(language):
                     except (ValueError, rag.ModelError) as error:
                         st.error(tr("The case could not be generated. Try again or add more detail to the story.",
                                     "暂时无法生成案件。请重试，或补充故事细节。"))
-                        # 把底层原因也显示出来，方便定位是 key 没配还是接口报错
                         st.caption(f"Error detail: {error}")
                     else:
                         st.session_state["case"] = case
@@ -194,7 +193,7 @@ def joiner(invited_code):
         else:
             enter_room(code, token)
 
-    # 换浏览器/刷新丢了席位的话，用席位码找回来
+    # 席位码
     with st.expander(tr("Reconnect to a seat", "找回已有席位")):
         with st.form("reconnect"):
             credential = st.text_input(tr("Your private seat code", "你的私密席位码"), type="password")
@@ -255,7 +254,7 @@ def show_roster(view):
 
 
 def choose_role(view):
-    # 单人彩排时随便切角色看看每个人的剧本
+    # 选角
     names = {role["id"]: role["name"] for role in view["roles"]}
     role_ids = list(names)
     current = view["you"]["roleId"]
@@ -310,8 +309,6 @@ def case_materials(view):
 
 
 def draft_key(base):
-    # fragment 里的表单在发送后清不掉输入框（浏览器会留着旧值），
-    # 给 key 加个版本号，发送后换个新 key，浏览器拿到一个全新的空控件
     return f"{base}:{st.session_state.get(f'{base}:n', 0)}"
 
 
@@ -478,7 +475,7 @@ def reveal(view):
 
 @st.fragment(run_every=2)
 def room_sidebar():
-    # 侧边栏放房间相关的杂项：邀请链接、计时、玩家、席位码
+    # 侧边栏
     code, token = st.session_state["seat"]
     try:
         view = rooms.room_view(code, token)

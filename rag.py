@@ -1,4 +1,4 @@
-# rag.py —— 案件编译 + 按幕次/角色检索证据（简化版 BM25）
+# 生剧本杀剧本
 from __future__ import annotations
 
 import json
@@ -24,7 +24,7 @@ HAN_RUN = re.compile(f"[{HAN}]+")
 TOKEN_RUN = re.compile(f"[{HAN}]+|[a-z0-9]+")
 PARAGRAPH = re.compile(r"[^\r\n]+(?:\r?\n(?![ \t]*\r?\n)[^\r\n]+)*")
 SENTENCE = re.compile(r"[^。！？.!?]+[。！？.!?]*|[。！？.!?]+")
-# 匹配证据编号，比如 E01-02 / L3 / T2-r1 / R-r1 / P0
+# 匹配证据编号
 EVIDENCE_REFERENCE = re.compile(
     r"(?<![A-Z0-9_])(?:E\d{2}-\d{2}|[LT]\d+(?:-[A-Z0-9_-]+)?|"
     r"R-[A-Z0-9_-]+|P0)(?![A-Z0-9_])"
@@ -197,7 +197,7 @@ def index_case(case, story=None):
 
 
 def visible_index(case, phase, role_id=None):
-    # 只能看到已放出的公开资料，以及当前角色自己的资料
+    # 可见资料
     if not release_phase(phase, len(case["phases"])):
         raise ValueError("Current phase is outside the case")
     if role_id is not None and role_id not in {role["id"] for role in case["roles"]}:
@@ -217,7 +217,7 @@ def search_text(text):
 
 
 def retrieve(case, phase, query, *, role_id=None, purpose="ask"):
-    # 只在已放出的语料里做 BM25 排序，再加证据编号/人名/短语的加权
+    # 排序加权
     released = visible_index(case, phase, role_id)
     if not released:
         return []
@@ -238,7 +238,7 @@ def retrieve(case, phase, query, *, role_id=None, purpose="ask"):
         score = 0.0
         for token in tokens:
             count = entry["terms"].get(token, 0)
-            score += idf[token] * count * 2.2 / (count + penalty)  # 2.2 相当于 BM25 的 k1
+            score += idf[token] * count * 2.2 / (count + penalty)  
         plain = search_text(entry["text"])
         if 4 <= len(phrase) <= 90 and phrase in plain:
             score += 4
@@ -266,7 +266,6 @@ class ModelError(RuntimeError):
 
 
 class NoRedirect(HTTPRedirectHandler):
-    # 不跟着重定向走，重定向直接算失败
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
@@ -337,7 +336,7 @@ below describe the fields. Repeat the role, act, option and topic rows as needed
  "answer":"one label","reveal":"post-vote explanation",
  "debrief":{"corroboration":["how clues support each other"],
             "earliestClue":{"act":1,"number":1}}}"""
-
+# 系统提示词
 
 def normalize_ceo_name(data, story):
     sentences = SENTENCE.findall(story)
@@ -486,7 +485,7 @@ For a hint, suggest one concrete comparison. On start or advance, describe the
 current act and suggest one specific step. On progress, relate public testimony
 to the discussion goal. Keep it to three short sentences. Return one JSON
 object with text and refs, where refs is a list of IDs actually used."""
-
+# DM提示词
 
 def guide_context(case, phase, question, *, role_id=None, history=None, purpose="ask",
                   language=None):
@@ -528,7 +527,6 @@ def guide_context(case, phase, question, *, role_id=None, history=None, purpose=
 
 
 def fallback_guide(context, hits):
-    # 模型挂了或者回得不合法时，用死规则顶一个回复
     zh = context["language"] == "Simplified Chinese"
     purpose = context["purpose"]
     text = ("现有线索还不能确定这件事。你想核实哪一个人或哪一段证词？" if zh else

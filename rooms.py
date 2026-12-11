@@ -1,4 +1,4 @@
-# rooms.py —— 房间状态：所有玩家共享，存一份 sqlite（一个部署一份）
+# 房间状态
 import hashlib
 import json
 import os
@@ -11,12 +11,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # 去掉了容易看混的 I O 0 1
-ROOM_LIFETIME_MS = 12 * 60 * 60 * 1000  # 房间留 12 小时
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  
+ROOM_LIFETIME_MS = 12 * 60 * 60 * 1000  
 
 
 class RoomError(ValueError):
-    # 玩家能自己纠正/重试的错误，zh 是给界面显示的中文版本
     def __init__(self, english, chinese):
         super().__init__(english)
         self.zh = chinese
@@ -50,7 +49,6 @@ def _db(*, write=False):
             """
         )
         if write:
-            # 写操作抢写锁，避免两个玩家同时改状态
             connection.execute("BEGIN IMMEDIATE")
         with connection:
             yield connection
@@ -63,7 +61,6 @@ def _json(value):
 
 
 def reserve_model_call(kind):
-    # 每天限制模型调用次数，防止 API 额度被刷爆
     limit = {"compile": 48, "guide": 220}[kind]
     day = int(time.time()) // 86_400
     with _db(write=True) as connection:
@@ -160,7 +157,6 @@ def _validate_case(case):
 
 
 def create_room(case, name, minutes, solo=False):
-    # 返回 (房间码, 房主自己的席位 token)
     name = _field(name, 28, "Enter a nickname of 1 to 28 characters.", "请输入 1 到 28 个字的昵称。")
     case_json = _validate_case(case)
     if type(minutes) is not int or not 3 <= minutes <= 120:
@@ -170,7 +166,6 @@ def create_room(case, name, minutes, solo=False):
         )
 
     token, host = _new_seat(name, case["roles"][0]["id"])
-    # 投票占 1/5 的时间，剩下的平摊到各幕，零头分给前几幕
     voting_seconds = minutes * 12
     per_act, extra = divmod(minutes * 60 - voting_seconds, len(case["phases"]))
     state = {
@@ -190,7 +185,6 @@ def create_room(case, name, minutes, solo=False):
     body = _json(state)
     expires = _now_ms() + ROOM_LIFETIME_MS
     with _db(write=True) as connection:
-        # 随机码撞了就再试几次，撞 8 次还没中基本可以放弃了
         for _ in range(8):
             code = "".join(secrets.choice(ALPHABET) for _ in range(6))
             result = connection.execute(
@@ -265,7 +259,6 @@ def _advance(case, state):
 
 
 def _tick(case, state, now):
-    # 到点自动推进，可能一次跳好几幕（玩家长时间没刷新页面时）
     changed = False
     while _due(state, now):
         changed = True
@@ -415,7 +408,6 @@ def _view(code, case, state, seat):
 
 
 def room_view(code, token):
-    # 拉当前房间状态 + 这个 token 自己能看到的内容
     code, credential = _code(code), _token_hash(token)
     with _db() as connection:
         case, state = _load(connection, code)
@@ -545,7 +537,6 @@ def _apply(case, state, seat, action, inputs, now):
 
 
 def _reply_to_question(case, state, seat, turn):
-    # 用到才导入，模块启动不用等 rag 那一堆正则编译
     from rag import guide
 
     role_id = turn["role_id"]
@@ -611,7 +602,7 @@ def _reply_to_question(case, state, seat, turn):
 
 
 def room_action(code, token, action, **kwargs):
-    # 执行动作，返回动作后的房间视图（DM 回复也在这之后入库）
+    # 执行动作，返回动作后的房间视图
     code, credential = _code(code), _token_hash(token)
     caught = None
     with _db(write=True) as connection:
@@ -630,7 +621,6 @@ def room_action(code, token, action, **kwargs):
     if not turn:
         return _view(code, case, state, seat)
 
-    # DM 回复可能走模型（慢），先提交玩家的操作，再单独存回复
     entry = _reply_to_question(case, state, seat, turn)
     with _db(write=True) as connection:
         case, state = _load(connection, code)
