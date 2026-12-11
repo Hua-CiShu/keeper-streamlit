@@ -110,8 +110,8 @@ def editor(language):
     with st.form("story_editor"):
         story = st.text_area(
             tr("Your story", "你的故事"),
-            placeholder=tr("Include the characters, what happens, and how it ends.",
-                           "贴入故事，写清人物、事情经过和结局。"),
+            placeholder=tr("What happens, and how it ends.",
+                           "贴入故事。"),
             height=210,
             max_chars=rag.STORY_MAX,
             key="story_draft",
@@ -181,7 +181,7 @@ def joiner(invited_code):
             enter_room(code, token)
 
     # 席位码
-    with st.expander(tr("Reconnect to a seat", "找回已有席位")):
+    with st.expander(tr("Reconnect to a seat", "返回席位")):
         with st.form("reconnect"):
             credential = st.text_input(tr("Your private seat code", "你的私密席位码"), type="password")
             submitted = st.form_submit_button(tr("Reconnect", "重新连接"))
