@@ -8,7 +8,7 @@ import re
 import unicodedata
 from collections import Counter
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, urlopen
 
 MODEL = "deepseek-flash"
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
@@ -253,11 +253,6 @@ def retrieve(case, phase, query, *, role_id=None, purpose="ask"):
     return hits
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def deepseek_json(messages, *, timeout, max_tokens, temperature):
     # 本地跑读环境变量，部署到 Streamlit Cloud 后从 st.secrets 读
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
@@ -278,7 +273,7 @@ def deepseek_json(messages, *, timeout, max_tokens, temperature):
                       headers={"Authorization": f"Bearer {key}",
                                "Content-Type": "application/json"}, method="POST")
     try:
-        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+        with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
         choice = result["choices"][0]
         if choice.get("finish_reason") == "length":

@@ -325,7 +325,6 @@ def _view(code, case, state, seat):
         "title": case["title"],
         "premise": case["premise"],
         "hostName": case["hostName"],
-        "language": case.get("language", "zh"),
         "stage": stage,
         "phaseIndex": phase,
         "phaseTitle": act.get("title", ""),
@@ -361,8 +360,6 @@ def _view(code, case, state, seat):
             "stageEndsAt": _deadline(state),
             "endsAt": None if started is None else started + duration * 60_000,
             "serverNow": _now_ms(),
-            "actSeconds": state["timer"]["actSeconds"],
-            "votingSeconds": state["timer"]["votingSeconds"],
         },
         "vote": {
             "question": case["vote"]["question"],
@@ -451,7 +448,7 @@ def _apply(case, state, seat, action, inputs, now):
     if action == "ready":
         if stage != "investigation":
             raise ValueError("You can mark ready during the investigation. / 调查阶段才能标记准备就绪。")
-        phase = inputs.get("phase", inputs.get("phaseIndex"))
+        phase = inputs.get("phase")
         if type(phase) is not int or phase != state["phaseIndex"]:
             raise ValueError("The act has changed. Check the current act. / 幕次已经更新，请确认当前幕次。")
         ready = inputs.get("ready", True)
@@ -467,7 +464,7 @@ def _apply(case, state, seat, action, inputs, now):
             raise ValueError("Role switching is available in solo rehearsal. / 只有单人彩排可以切换角色。")
         if stage not in ("lobby", "investigation"):
             raise ValueError("Role switching closes when voting opens. / 投票开始后无法切换角色。")
-        role_id = inputs.get("role_id", inputs.get("roleId"))
+        role_id = inputs.get("role_id")
         if not any(role["id"] == role_id for role in case["roles"]):
             raise ValueError("Choose a valid role. / 请选择有效角色。")
         seat["roleId"] = role_id
@@ -489,7 +486,7 @@ def _apply(case, state, seat, action, inputs, now):
             raise ValueError("Voting is currently closed. / 现在无法投票。")
         if seat["ballot"] is not None:
             raise ValueError("You have already voted. / 你已经投过票了。")
-        option = inputs.get("option", inputs.get("optionId"))
+        option = inputs.get("option")
         if not any(item["id"] == option for item in case["vote"]["options"]):
             raise ValueError("Choose a valid ballot option. / 请选择有效的投票选项。")
         seat["ballot"] = option
