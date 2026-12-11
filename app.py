@@ -309,9 +309,15 @@ def case_materials(view):
                 show_passages(view[key])
 
 
-def send_message(action, key, language):
-    if take_action(action, text=st.session_state[key], language=language):
-        st.session_state[key] = ""
+def draft_key(base):
+    # fragment 里的表单在发送后清不掉输入框（浏览器会留着旧值），
+    # 给 key 加个版本号，发送后换个新 key，浏览器拿到一个全新的空控件
+    return f"{base}:{st.session_state.get(f'{base}:n', 0)}"
+
+
+def send_message(action, base, language):
+    if take_action(action, text=st.session_state[draft_key(base)], language=language):
+        st.session_state[f"{base}:n"] = st.session_state.get(f"{base}:n", 0) + 1
 
 
 def show_chat(history, private=False):
@@ -334,9 +340,10 @@ def discussion(view, language):
     public, private = st.tabs([tr("Group chat", "公区讨论"), tr("Private DM", "私聊 DM")])
     with public:
         show_chat(view["history"])
+        draft = draft_key("public_draft")
         with st.form("public_message"):
             st.text_area(tr("Message to the room", "发给房间的消息"), max_chars=500, height=90,
-                         key="public_draft")
+                         key=draft)
             send, ask = st.columns(2)
             with send:
                 st.form_submit_button(tr("Send to room", "发送到公区"), on_click=send_message,
@@ -350,11 +357,11 @@ def discussion(view, language):
         st.caption(tr("Visible only to you and the DM.", "仅你和 DM 可见。"))
         show_chat(view["privateHistory"], private=True)
         role_id = view["you"]["roleId"]
-        draft = f"private_draft:{role_id}"
+        base = f"private_draft:{role_id}"
         with st.form(f"private_message:{role_id}"):
-            st.text_area(tr("Private question", "私下提问"), max_chars=500, height=90, key=draft)
+            st.text_area(tr("Private question", "私下提问"), max_chars=500, height=90, key=draft_key(base))
             st.form_submit_button(tr("Send privately", "私下发送"), on_click=send_message,
-                                  args=("private-ask", draft, language))
+                                  args=("private-ask", base, language))
         st.button(tr("Ask for a private hint", "请 DM 给私聊提示"), on_click=take_action, args=("hint",),
                   kwargs={"scope": "private", "language": language})
 
