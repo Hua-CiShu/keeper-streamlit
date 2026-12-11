@@ -1,5 +1,4 @@
 # 界面部分
-from time import monotonic
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import streamlit as st
@@ -11,10 +10,6 @@ import rooms
 def tr(english, chinese):
     # 中英文
     return chinese if st.session_state.get("language") == "zh" else english
-
-
-def room_error(error):
-    return tr(str(error), error.zh)
 
 
 def enter_room(code, token, solo=False):
@@ -44,8 +39,8 @@ def take_action(action, **kwargs):
     code, token = st.session_state["seat"]
     try:
         rooms.room_action(code, token, action, **kwargs)
-    except rooms.RoomError as error:
-        st.session_state["action_error"] = (str(error), error.zh)
+    except ValueError as error:
+        st.session_state["action_error"] = str(error)
         return False
     st.session_state.pop("action_error", None)
     return True
@@ -127,26 +122,18 @@ def editor(language):
         if len(draft) < 20:
             st.error(tr("Enter a story of at least 20 characters.", "请粘贴至少 20 个字的故事。"))
         elif st.session_state.get("compiled_input") != (draft, language):
-            if monotonic() - st.session_state.get("last_compile", -60) < 10:
-                st.warning(tr("Wait a few seconds before generating another case.",
-                              "请等几秒再生成新案件。"))
-            elif not rooms.reserve_model_call("compile"):
-                st.warning(tr("Today's case generation limit has been reached. Try again tomorrow.",
-                              "今天的案件生成次数已用完，请明天再试。"))
-            else:
-                st.session_state["last_compile"] = monotonic()
-                st.session_state.pop("compiled_input", None)
-                st.session_state.pop("case", None)
-                with st.spinner(tr("Generating the case and evidence index…", "正在生成案件和证据索引…")):
-                    try:
-                        case = rag.compile_story(draft, language=language)
-                    except (ValueError, rag.ModelError) as error:
-                        st.error(tr("The case could not be generated. Try again or add more detail to the story.",
-                                    "暂时无法生成案件。请重试，或补充故事细节。"))
-                        st.caption(f"Error detail: {error}")
-                    else:
-                        st.session_state["case"] = case
-                        st.session_state["compiled_input"] = (draft, language)
+            st.session_state.pop("compiled_input", None)
+            st.session_state.pop("case", None)
+            with st.spinner(tr("Generating the case and evidence index…", "正在生成案件和证据索引…")):
+                try:
+                    case = rag.compile_story(draft, language=language)
+                except ValueError as error:
+                    st.error(tr("The case could not be generated. Try again or add more detail to the story.",
+                                "暂时无法生成案件。请重试，或补充故事细节。"))
+                    st.caption(f"Error detail: {error}")
+                else:
+                    st.session_state["case"] = case
+                    st.session_state["compiled_input"] = (draft, language)
 
     case = st.session_state.get("case")
     if not case:
@@ -173,8 +160,8 @@ def editor(language):
     if multiplayer or solo:
         try:
             code, token = rooms.create_room(case, name, minutes, solo=solo)
-        except rooms.RoomError as error:
-            st.error(room_error(error))
+        except ValueError as error:
+            st.error(str(error))
         else:
             enter_room(code, token, solo=solo)
 
@@ -188,8 +175,8 @@ def joiner(invited_code):
         code = code.strip().upper()
         try:
             token = rooms.join_room(code, name)
-        except rooms.RoomError as error:
-            st.error(room_error(error))
+        except ValueError as error:
+            st.error(str(error))
         else:
             enter_room(code, token)
 
@@ -202,7 +189,7 @@ def joiner(invited_code):
             code, _, token = credential.strip().partition("-")
             try:
                 view = rooms.room_view(code.upper(), token)
-            except rooms.RoomError:
+            except ValueError:
                 st.error(tr("Could not reconnect. Check your seat code.", "无法重新连接，请检查席位码。"))
             else:
                 enter_room(view["code"], token, solo=view["solo"])
@@ -417,7 +404,7 @@ def investigation(view, language):
 def submit_vote():
     option = st.session_state["ballot"]
     if option is None:
-        st.session_state["action_error"] = ("Choose a voting option first.", "请先选择一个投票选项。")
+        st.session_state["action_error"] = tr("Choose a voting option first.", "请先选择一个投票选项。")
     else:
         take_action("vote", option=option)
 
@@ -479,7 +466,7 @@ def room_sidebar():
     code, token = st.session_state["seat"]
     try:
         view = rooms.room_view(code, token)
-    except rooms.RoomError:
+    except ValueError:
         pass
     else:
         if view["solo"]:
@@ -502,13 +489,13 @@ def game(language):
     code, token = st.session_state["seat"]
     try:
         view = rooms.room_view(code, token)
-    except rooms.RoomError as error:
-        st.error(room_error(error))
+    except ValueError as error:
+        st.error(str(error))
         return
     st.title(view["title"])
     error = st.session_state.get("action_error")
     if error:
-        st.error(tr(*error))
+        st.error(error)
     stage = view["stage"]
     if stage == "lobby":
         lobby(view)

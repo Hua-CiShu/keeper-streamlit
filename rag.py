@@ -29,9 +29,6 @@ EVIDENCE_REFERENCE = re.compile(
     r"(?<![A-Z0-9_])(?:E\d{2}-\d{2}|[LT]\d+(?:-[A-Z0-9_-]+)?|"
     r"R-[A-Z0-9_-]+|P0)(?![A-Z0-9_])"
 )
-CEO_NAME = re.compile(r"(?<![A-Za-z0-9_])(?:Jason|Jasen)(?:[ \t]+Huang|[ \t]*黄)(?![A-Za-z0-9_])", re.I)
-CEO_TITLE = re.compile(r"\bCEO\b|Chief Executive Officer|首席执行官", re.I)
-
 TARGETED = {"ask", "private-ask", "hint"}
 GUIDE_PURPOSES = TARGETED | {"start", "advance", "progress"}
 
@@ -53,11 +50,6 @@ def terms(text):
         elif len(token) > 1 and token not in STOP_WORDS:
             out.append(token)
     return out
-
-
-def language_of(text):
-    han_count = sum(len(match.group()) for match in HAN_RUN.finditer(text))
-    return "zh" if han_count >= 8 and han_count * 6 > len(text) else "en"
 
 
 def chunk(chunk_id, text, audience, phase, role_id=None):
@@ -261,10 +253,6 @@ def retrieve(case, phase, query, *, role_id=None, purpose="ask"):
     return hits
 
 
-class ModelError(RuntimeError):
-    pass
-
-
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -280,7 +268,7 @@ def deepseek_json(messages, *, timeout, max_tokens, temperature):
         except Exception:
             pass
     if not key:
-        raise ModelError("Set DEEPSEEK_API_KEY to enable DeepSeek.")
+        raise ValueError("Set DEEPSEEK_API_KEY to enable DeepSeek.")
     body = {
         "model": MODEL, "messages": messages, "response_format": {"type": "json_object"},
         "thinking": {"type": "disabled"}, "max_tokens": max_tokens,
@@ -294,16 +282,16 @@ def deepseek_json(messages, *, timeout, max_tokens, temperature):
             result = json.load(response)
         choice = result["choices"][0]
         if choice.get("finish_reason") == "length":
-            raise ModelError("DeepSeek response reached its token limit.")
+            raise ValueError("DeepSeek response reached its token limit.")
         data = json.loads(choice["message"]["content"])
     except HTTPError as error:
-        raise ModelError(f"DeepSeek returned HTTP {error.code}.") from None
+        raise ValueError(f"DeepSeek returned HTTP {error.code}.") from None
     except (URLError, TimeoutError):
-        raise ModelError("DeepSeek could not be reached within the request timeout.") from None
+        raise ValueError("DeepSeek could not be reached within the request timeout.") from None
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        raise ModelError("DeepSeek returned an incomplete or invalid JSON response.") from None
+        raise ValueError("DeepSeek returned an incomplete or invalid JSON response.") from None
     if not isinstance(data, dict):
-        raise ModelError("Expected one JSON object from DeepSeek.")
+        raise ValueError("Expected one JSON object from DeepSeek.")
     return data
 
 
@@ -337,17 +325,6 @@ below describe the fields. Repeat the role, act, option and topic rows as needed
  "debrief":{"corroboration":["how clues support each other"],
             "earliestClue":{"act":1,"number":1}}}"""
 # 系统提示词
-
-def normalize_ceo_name(data, story):
-    sentences = SENTENCE.findall(story)
-    if not any(CEO_NAME.search(line) and CEO_TITLE.search(line) for line in sentences):
-        return data
-    content = CEO_NAME.sub("Jason黄", json.dumps(data, ensure_ascii=False))
-    if not re.search(r"(?:Jason|Jasen)[ \t]+(?!Huang\b)[A-Z][a-z]+", story):
-        short_name = r"(?<![A-Za-z0-9_])[Jj]as[oe]n(?![A-Za-z0-9_黄]|[ \t]+[A-Z][a-z]+)"
-        content = re.sub(short_name, "Jason黄", content)
-    return json.loads(content)
-
 
 def normalize_case(data, language):
     raw_roles = as_dicts(data.get("roles"))
@@ -457,19 +434,16 @@ def normalize_case(data, language):
 def compile_story(story, language=None):
     if len(story.strip()) < 12 or len(story) > STORY_MAX:
         raise ValueError(f"Story length must be between 12 and {STORY_MAX} characters")
-    if language not in (None, "zh", "en"):
+    if language not in ("zh", "en"):
         raise ValueError("Language must be zh or en")
-    output_language = language or language_of(story)
+    output_language = language
     passages = [{"id": entry["id"], "text": entry["text"]} for entry in source_index(story)]
     request = {"outputLanguage": "Simplified Chinese" if output_language == "zh" else "English",
                "sourcePassagesInNarrativeOrder": passages}
     messages = [{"role": "system", "content": COMPILER},
                 {"role": "user", "content": json.dumps(request, ensure_ascii=False)}]
     data = deepseek_json(messages, timeout=50, max_tokens=4800, temperature=0.26)
-    case = normalize_case(normalize_ceo_name(data, story), output_language)
-    prose = " ".join([case["premise"], *(act["goal"] for act in case["phases"])])
-    if language is not None and language_of(prose) != language:
-        raise ModelError("Generated case prose did not match the requested language.")
+    case = normalize_case(data, output_language)
     return index_case(case, story)
 
 
@@ -558,7 +532,7 @@ def guide(case, phase, question, *, role_id=None, history=None, purpose="ask", l
     try:
         data = deepseek_json(messages, timeout=8, max_tokens=640, temperature=0.27)
         answer = required(data.get("text"), 580, "DM reply")
-    except (ModelError, ValueError):
+    except ValueError:
         return fallback_guide(context, hits)
     eligible = {entry["id"] for entry in context["permittedEvidence"]}
     refs = unique(ref for ref in as_list(data.get("refs"))

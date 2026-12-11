@@ -15,12 +15,6 @@ ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 ROOM_LIFETIME_MS = 12 * 60 * 60 * 1000  
 
 
-class RoomError(ValueError):
-    def __init__(self, english, chinese):
-        super().__init__(english)
-        self.zh = chinese
-
-
 def _now_ms():
     return time.time_ns() // 1_000_000
 
@@ -60,30 +54,13 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def reserve_model_call(kind):
-    limit = {"compile": 48, "guide": 220}[kind]
-    day = int(time.time()) // 86_400
-    with _db(write=True) as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS model_calls (
-                day INTEGER, kind TEXT, calls INTEGER, PRIMARY KEY (day, kind)
-            )
-        """)
-        slot = connection.execute("""
-            INSERT INTO model_calls VALUES (?, ?, 1)
-            ON CONFLICT(day, kind) DO UPDATE SET calls = calls + 1
-            WHERE calls < ?
-        """, (day, kind, limit))
-        return slot.rowcount == 1
-
-
 def _load(connection, code):
     row = connection.execute(
         "SELECT case_json, state_json FROM rooms WHERE code = ? AND expires_at > ?",
         (code, _now_ms()),
     ).fetchone()
     if row is None:
-        raise RoomError("The room could not be found or has expired.", "房间不存在或已经过期。")
+        raise ValueError("The room could not be found or has expired. / 房间不存在或已经过期。")
     case_json, state_json = row
     return json.loads(case_json), json.loads(state_json)
 
@@ -95,21 +72,21 @@ def _save(connection, code, state):
 def _code(value):
     value = value.strip().upper() if isinstance(value, str) else ""
     if len(value) != 6 or any(letter not in ALPHABET for letter in value):
-        raise RoomError("Enter a valid six-character room code.", "请输入有效的六位房间码。")
+        raise ValueError("Enter a valid six-character room code. / 请输入有效的六位房间码。")
     return value
 
 
 def _field(value, limit, english, chinese):
     value = value.strip() if isinstance(value, str) else ""
     if not value or len(value) > limit or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", value):
-        raise RoomError(english, chinese)
+        raise ValueError(f"{english} / {chinese}")
     return value
 
 
 def _token_hash(token):
     # 数据库里只存 hash，泄库也不泄露席位 token
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{48}", token):
-        raise RoomError("Join the room first.", "请先加入房间。")
+        raise ValueError("Join the room first. / 请先加入房间。")
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
@@ -129,9 +106,8 @@ def _seat(state, credential):
     for seat in state["seats"]:
         if secrets.compare_digest(seat["hash"], credential):
             return seat
-    raise RoomError(
-        "Open the game in the browser you used to join this seat.",
-        "请在加入这个席位时使用的浏览器页面打开游戏。",
+    raise ValueError(
+        "Open the game in the browser you used to join this seat. / 请在加入这个席位时使用的浏览器页面打开游戏。"
     )
 
 
@@ -153,16 +129,15 @@ def _validate_case(case):
             return _json(case)
     except (KeyError, TypeError, ValueError):
         pass
-    raise RoomError("Prepare a valid game case before creating a room.", "请先准备有效的案件。")
+    raise ValueError("Prepare a valid game case before creating a room. / 请先准备有效的案件。")
 
 
 def create_room(case, name, minutes, solo=False):
     name = _field(name, 28, "Enter a nickname of 1 to 28 characters.", "请输入 1 到 28 个字的昵称。")
     case_json = _validate_case(case)
     if type(minutes) is not int or not 3 <= minutes <= 120:
-        raise RoomError(
-            "Game duration must be a whole number from 3 to 120 minutes.",
-            "游戏总时长须为 3 至 120 分钟的整数。",
+        raise ValueError(
+            "Game duration must be a whole number from 3 to 120 minutes. / 游戏总时长须为 3 至 120 分钟的整数。"
         )
 
     token, host = _new_seat(name, case["roles"][0]["id"])
@@ -174,7 +149,6 @@ def create_room(case, name, minutes, solo=False):
         "solo": solo is True,
         "seats": [host],
         "history": [],
-        "asks": 0,
         "timer": {
             "durationMinutes": minutes,
             "actSeconds": [per_act + (index < extra) for index in range(len(case["phases"]))],
@@ -193,7 +167,7 @@ def create_room(case, name, minutes, solo=False):
             )
             if result.rowcount == 1:
                 return code, token
-    raise RoomError("A room code could not be assigned. Try again.", "暂时无法分配房间码，请重试。")
+    raise ValueError("A room code could not be assigned. Try again. / 暂时无法分配房间码，请重试。")
 
 
 def join_room(code, name):
@@ -202,14 +176,14 @@ def join_room(code, name):
     with _db(write=True) as connection:
         case, state = _load(connection, code)
         if state["solo"]:
-            raise RoomError("This room is for solo rehearsal.", "这是单人彩排房间。")
+            raise ValueError("This room is for solo rehearsal. / 这是单人彩排房间。")
         if state["stage"] != "lobby":
-            raise RoomError("The game in this room has already started.", "这个房间已经开始游戏。")
+            raise ValueError("The game in this room has already started. / 这个房间已经开始游戏。")
         seats = state["seats"]
         if len(seats) == len(case["roles"]):
-            raise RoomError("The room is full.", "房间已满。")
+            raise ValueError("The room is full. / 房间已满。")
         if any(seat["name"].casefold() == name.casefold() for seat in seats):
-            raise RoomError("Another player is using that nickname.", "房间里已有同名玩家。")
+            raise ValueError("Another player is using that nickname. / 房间里已有同名玩家。")
         taken = {seat["roleId"] for seat in seats}
         role_id = next(role["id"] for role in case["roles"] if role["id"] not in taken)
         token, seat = _new_seat(name, role_id)
@@ -316,16 +290,6 @@ def _card(case, phase, role):
     }
 
 
-def _history_view(history, seat):
-    return [
-        {
-            **{key: value for key, value in entry.items() if key != "sender"},
-            "isMe": entry.get("sender") == seat["hash"],
-        }
-        for entry in history
-    ]
-
-
 def _result(case, state, clues):
     ballot = case["vote"]
     seats = state["seats"]
@@ -379,8 +343,14 @@ def _view(code, case, state, seat):
         "publicRelations": _topic_view(public_index, r"^L\d+$"),
         "publicTimeline": _topic_view(public_index, r"^T\d+$"),
         "privateCard": card,
-        "history": _history_view(state["history"], seat),
-        "privateHistory": _history_view(thread.get("history", []), seat),
+        "history": [
+            {key: value for key, value in entry.items() if key != "sender"}
+            for entry in state["history"]
+        ],
+        "privateHistory": [
+            {key: value for key, value in entry.items() if key != "sender"}
+            for entry in thread.get("history", [])
+        ],
         "advanceReady": {
             "count": sum(player["readyPhase"] == phase for player in seats),
             "required": len(seats),
@@ -432,7 +402,7 @@ def _add_question(case, state, seat, action, inputs):
         "private" if action == "private-ask" else "public"
     )
     if scope not in ("public", "private"):
-        raise RoomError("Choose a shared or private hint.", "请选择公开或私聊提示。")
+        raise ValueError("Choose a shared or private hint. / 请选择公开或私聊提示。")
     language = case.get("language", "zh")
     if scope == "private" and inputs.get("language") in ("en", "zh"):
         language = inputs["language"]
@@ -444,15 +414,9 @@ def _add_question(case, state, seat, action, inputs):
 
     role_id = seat["roleId"] if scope == "private" else None
     if role_id:
-        thread = seat["privateThreads"].setdefault(role_id, {"history": [], "asks": 0})
-        if thread["asks"] >= 8:
-            raise RoomError("This role has used all its private questions.", "这个角色的私聊次数已用完。")
-        thread["asks"] += 1
+        thread = seat["privateThreads"].setdefault(role_id, {"history": []})
         history, limit = thread["history"], 24
     else:
-        if state["asks"] >= 10:
-            raise RoomError("The room has used all its shared questions.", "本局的公开提问次数已用完。")
-        state["asks"] += 1
         history, limit = state["history"], 64
     message_id = _record(
         history, limit=limit, speaker=_speaker(case, state, seat),
@@ -473,11 +437,11 @@ def _apply(case, state, seat, action, inputs, now):
     seats = state["seats"]
     if action == "start":
         if seat is not seats[0]:
-            raise RoomError("Only the room creator can start the game.", "只有房主可以开始游戏。")
+            raise ValueError("Only the room creator can start the game. / 只有房主可以开始游戏。")
         if stage != "lobby":
-            raise RoomError("The game has already started.", "游戏已经开始。")
+            raise ValueError("The game has already started. / 游戏已经开始。")
         if not state["solo"] and len(seats) != len(case["roles"]):
-            raise RoomError("Wait for all players to join.", "请等所有玩家到齐后开案。")
+            raise ValueError("Wait for all players to join. / 请等所有玩家到齐后开案。")
         state["stage"] = "investigation"
         state["phaseIndex"] = 0
         state["timer"]["startedAt"] = now
@@ -486,13 +450,13 @@ def _apply(case, state, seat, action, inputs, now):
 
     if action == "ready":
         if stage != "investigation":
-            raise RoomError("You can mark ready during the investigation.", "调查阶段才能标记准备就绪。")
+            raise ValueError("You can mark ready during the investigation. / 调查阶段才能标记准备就绪。")
         phase = inputs.get("phase", inputs.get("phaseIndex"))
         if type(phase) is not int or phase != state["phaseIndex"]:
-            raise RoomError("The act has changed. Check the current act.", "幕次已经更新，请确认当前幕次。")
+            raise ValueError("The act has changed. Check the current act. / 幕次已经更新，请确认当前幕次。")
         ready = inputs.get("ready", True)
         if type(ready) is not bool:
-            raise RoomError("Indicate whether you are ready to continue.", "请选择是否准备好进入下一幕。")
+            raise ValueError("Indicate whether you are ready to continue. / 请选择是否准备好进入下一幕。")
         seat["readyPhase"] = phase if ready else None
         if all(player["readyPhase"] == phase for player in seats):
             _advance(case, state)
@@ -500,18 +464,18 @@ def _apply(case, state, seat, action, inputs, now):
 
     if action == "role":
         if not state["solo"] or seat is not seats[0]:
-            raise RoomError("Role switching is available in solo rehearsal.", "只有单人彩排可以切换角色。")
+            raise ValueError("Role switching is available in solo rehearsal. / 只有单人彩排可以切换角色。")
         if stage not in ("lobby", "investigation"):
-            raise RoomError("Role switching closes when voting opens.", "投票开始后无法切换角色。")
+            raise ValueError("Role switching closes when voting opens. / 投票开始后无法切换角色。")
         role_id = inputs.get("role_id", inputs.get("roleId"))
         if not any(role["id"] == role_id for role in case["roles"]):
-            raise RoomError("Choose a valid role.", "请选择有效角色。")
+            raise ValueError("Choose a valid role. / 请选择有效角色。")
         seat["roleId"] = role_id
         return None
 
     if action in ("say", "ask", "private-ask", "hint"):
         if stage != "investigation":
-            raise RoomError("Discussion and questions are open during the investigation.", "调查阶段才能讨论和提问。")
+            raise ValueError("Discussion and questions are open during the investigation. / 调查阶段才能讨论和提问。")
         if action != "say":
             return _add_question(case, state, seat, action, inputs)
         _record(
@@ -522,18 +486,18 @@ def _apply(case, state, seat, action, inputs, now):
 
     if action == "vote":
         if stage != "voting":
-            raise RoomError("Voting is currently closed.", "现在无法投票。")
+            raise ValueError("Voting is currently closed. / 现在无法投票。")
         if seat["ballot"] is not None:
-            raise RoomError("You have already voted.", "你已经投过票了。")
+            raise ValueError("You have already voted. / 你已经投过票了。")
         option = inputs.get("option", inputs.get("optionId"))
         if not any(item["id"] == option for item in case["vote"]["options"]):
-            raise RoomError("Choose a valid ballot option.", "请选择有效的投票选项。")
+            raise ValueError("Choose a valid ballot option. / 请选择有效的投票选项。")
         seat["ballot"] = option
         if all(player["ballot"] is not None for player in seats):
             state["stage"] = "reveal"
         return None
 
-    raise RoomError("This room action is unavailable.", "无法执行这项房间操作。")
+    raise ValueError("This room action is unavailable. / 无法执行这项房间操作。")
 
 
 def _reply_to_question(case, state, seat, turn):
@@ -569,7 +533,7 @@ def _reply_to_question(case, state, seat, turn):
         answer = guide(
             scoped_case, phase, turn["text"], role_id=role_id, history=history,
             purpose=turn["purpose"], language=turn["language"],
-        ) if reserve_model_call("guide") else {}
+        )
     except Exception:
         answer = {}
     answer = answer if isinstance(answer, dict) else {}
@@ -612,7 +576,7 @@ def room_action(code, token, action, **kwargs):
         advanced = _tick(case, state, now)
         try:
             turn = _apply(case, state, seat, action, kwargs, now)
-        except RoomError as error:
+        except ValueError as error:
             caught = error
         if caught is None or advanced:
             _save(connection, code, state)
