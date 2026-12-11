@@ -272,7 +272,14 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def deepseek_json(messages, *, timeout, max_tokens, temperature):
+    # 本地跑读环境变量，部署到 Streamlit Cloud 后从 st.secrets 读
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if not key:
+        try:
+            import streamlit as st
+            key = str(st.secrets.get("DEEPSEEK_API_KEY", "")).strip()
+        except Exception:
+            pass
     if not key:
         raise ModelError("Set DEEPSEEK_API_KEY to enable DeepSeek.")
     body = {
