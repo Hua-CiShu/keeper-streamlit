@@ -40,6 +40,22 @@ def invite_url(code):
     return urlunsplit((url.scheme, url.netloc, url.path, query, ""))
 
 
+def take_action(action, **kwargs):
+    code, token = st.session_state["seat"]
+    try:
+        rooms.room_action(code, token, action, **kwargs)
+    except rooms.RoomError as error:
+        st.session_state["action_error"] = (str(error), error.zh)
+        return False
+    st.session_state.pop("action_error", None)
+    return True
+
+
+def format_time(deadline, server_now):
+    seconds = max(0, (deadline - server_now + 999) // 1000)
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
 def show_passages(items):
     for item in items:
         st.caption(item["id"])
@@ -48,21 +64,20 @@ def show_passages(items):
 
 def show_case(case):
     st.subheader(case["title"])
-    st.text(case["premise"])
+    st.write(case["premise"])
     st.caption(tr(f"Host · {case['hostName']}", f"主持 · {case['hostName']}"))
     role_names = {role["id"]: role["name"] for role in case["roles"]}
 
     people, phases = st.columns(2)
     with people:
         st.markdown(tr("**Characters**", "**角色**"))
-        for role in case["roles"]:
-            st.text(f"{role['name']} · {role['description']}")
+        st.markdown("\n".join(f"- {role['name']} · {role['description']}" for role in case["roles"]))
     with phases:
         st.markdown(tr("**Investigation rounds**", "**调查阶段**"))
-        for number, phase in enumerate(case["phases"], 1):
-            st.text(f"{number}. {phase['title']}")
+        st.markdown("\n".join(f"{number}. {phase['title']}"
+                              for number, phase in enumerate(case["phases"], 1)))
     st.markdown(tr("**Voting question**", "**投票问题**"))
-    st.text(case["vote"]["question"])
+    st.write(case["vote"]["question"])
 
     st.markdown(tr("**RAG evidence index**", "**RAG 检索索引**"))
     groups = [
@@ -78,7 +93,7 @@ def show_case(case):
                 answer = next((option["label"] for option in case["vote"]["options"]
                                if option["id"] == case["vote"]["answerId"]), "")
                 st.markdown(tr("**Answer**", "**答案**"))
-                st.text(answer)
+                st.write(answer)
             if not entries:
                 st.caption(tr("No passages in this group.", "这组没有资料。"))
             for entry in entries:
@@ -95,7 +110,8 @@ def show_case(case):
                 st.text(entry["text"])
 
 
-def story_editor(language):
+def editor(language):
+    # 写故事 + 生成案件 + 开房间，一条龙
     with st.form("story_editor"):
         story = st.text_area(
             tr("Your story", "你的故事"),
@@ -132,13 +148,12 @@ def story_editor(language):
                     else:
                         st.session_state["case"] = case
                         st.session_state["compiled_input"] = (draft, language)
+
     case = st.session_state.get("case")
-    if case:
-        show_case(case)
-        room_setup(case)
+    if not case:
+        return
+    show_case(case)
 
-
-def room_setup(case):
     st.subheader(tr("Set up a room", "创建房间"))
     with st.form("room_setup"):
         name = st.text_input(tr("Your nickname", "你的昵称"), max_chars=28)
@@ -165,7 +180,7 @@ def room_setup(case):
             enter_room(code, token, solo=solo)
 
 
-def join_form(invited_code):
+def joiner(invited_code):
     with st.form("join_room"):
         code = st.text_input(tr("Room code", "房间码"), value=invited_code, max_chars=6)
         name = st.text_input(tr("Your nickname", "你的昵称"), max_chars=28, key="join_name")
@@ -179,8 +194,6 @@ def join_form(invited_code):
         else:
             enter_room(code, token)
 
-
-def reconnect_form():
     # 换浏览器/刷新丢了席位的话，用席位码找回来
     with st.expander(tr("Reconnect to a seat", "找回已有席位")):
         with st.form("reconnect"):
@@ -206,26 +219,9 @@ def studio(language):
     labels = [join, create] if code else [create, join]
     tabs = dict(zip(labels, st.tabs(labels)))
     with tabs[create]:
-        story_editor(language)
+        editor(language)
     with tabs[join]:
-        join_form(code)
-        reconnect_form()
-
-
-def take_action(action, **kwargs):
-    code, token = st.session_state["seat"]
-    try:
-        rooms.room_action(code, token, action, **kwargs)
-    except rooms.RoomError as error:
-        st.session_state["action_error"] = (str(error), error.zh)
-        return False
-    st.session_state.pop("action_error", None)
-    return True
-
-
-def format_time(deadline, server_now):
-    seconds = max(0, (deadline - server_now + 999) // 1000)
-    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+        joiner(code)
 
 
 def room_clock(view):
@@ -256,29 +252,6 @@ def show_roster(view):
             if player["hasVoted"]:
                 parts.append(tr("Voted", "已投票"))
             st.text(" · ".join(part for part in parts if part))
-
-
-def lobby(view):
-    st.subheader(tr("Lobby", "入场"))
-    if not view["solo"]:
-        st.text_input(tr("Invite link", "邀请链接"), value=invite_url(view["code"]), disabled=True)
-    st.text(view["premise"])
-    show_roster(view)
-    present = len(view["roster"])
-    required = 1 if view["solo"] else len(view["roles"])
-    st.caption(tr(f"{present} / {required} players joined", f"{present} / {required} 人已加入"))
-    if view["solo"]:
-        choose_role(view)
-    if view["isHost"]:
-        st.button(
-            tr("Start investigation", "开始调查"),
-            type="primary",
-            disabled=present < required,
-            on_click=take_action,
-            args=("start",),
-        )
-    else:
-        st.caption(tr("Waiting for the room host to start.", "等房主开始。"))
 
 
 def choose_role(view):
@@ -386,6 +359,26 @@ def discussion(view, language):
                   kwargs={"scope": "private", "language": language})
 
 
+def lobby(view):
+    st.subheader(tr("Lobby", "入场"))
+    st.write(view["premise"])
+    present = len(view["roster"])
+    required = 1 if view["solo"] else len(view["roles"])
+    st.caption(tr(f"{present} / {required} players joined", f"{present} / {required} 人已加入"))
+    if view["solo"]:
+        choose_role(view)
+    if view["isHost"]:
+        st.button(
+            tr("Start investigation", "开始调查"),
+            type="primary",
+            disabled=present < required,
+            on_click=take_action,
+            args=("start",),
+        )
+    else:
+        st.caption(tr("Waiting for the room host to start.", "等房主开始。"))
+
+
 def investigation(view, language):
     phase_index = view["phaseIndex"]
     current = phase_index + 1
@@ -393,7 +386,7 @@ def investigation(view, language):
     st.caption(tr(f"Round {current} / {total}", f"第 {current} / {total} 幕"))
     st.subheader(view["phaseTitle"])
     if view.get("phaseGoal"):
-        st.text(view["phaseGoal"])
+        st.write(view["phaseGoal"])
 
     ready = view["advanceReady"]
     count, required = ready["count"], ready["required"]
@@ -415,7 +408,6 @@ def investigation(view, language):
         case_materials(view)
     with chat:
         discussion(view, language)
-    show_roster(view)
 
 
 def submit_vote():
@@ -432,7 +424,7 @@ def voting(view):
     count, total = vote["count"], len(view["roster"])
     st.caption(tr(f"{count} / {total} votes submitted. Results appear when everyone votes or time runs out.",
                   f"已收 {count} / {total} 票。全员投票或计时结束后揭晓。"))
-    st.text(vote["question"])
+    st.write(vote["question"])
     if vote["voted"]:
         st.success(tr("Your vote is in.", "你已投票。"))
     else:
@@ -442,18 +434,17 @@ def voting(view):
                      format_func=options.get, key="ballot")
             st.form_submit_button(tr("Submit vote", "提交投票"), type="primary", on_click=submit_vote)
     case_materials(view)
-    show_roster(view)
 
 
 def reveal(view):
     result = view["result"]
     st.subheader(tr("The answer", "答案揭晓"))
-    st.text(result["answerLabel"])
-    st.text(result["explanation"])
+    st.write(result["answerLabel"])
+    st.write(result["explanation"])
     st.markdown(tr("**Vote totals**", "**投票结果**"))
     for option in view["vote"]["options"]:
         label, count = option["label"], result["counts"][option["id"]]
-        st.text(tr(f"{label} · {count} vote(s)", f"{label} · {count} 票"))
+        st.markdown(f"- {label} · {count} " + tr("vote(s)", "票"))
     abstentions = result.get("abstentions")
     if abstentions:
         st.caption(tr(f"Did not vote · {abstentions}", f"未投票 · {abstentions} 人"))
@@ -476,7 +467,30 @@ def reveal(view):
             st.markdown(tr("**Earliest clue to the truth**", "**最早提示真相的线索**"))
             show_passages([clue])
     case_materials(view)
-    show_roster(view)
+
+
+@st.fragment(run_every=2)
+def room_sidebar():
+    # 侧边栏放房间相关的杂项：邀请链接、计时、玩家、席位码
+    code, token = st.session_state["seat"]
+    try:
+        view = rooms.room_view(code, token)
+    except rooms.RoomError:
+        pass
+    else:
+        if view["solo"]:
+            st.caption(tr("Solo rehearsal", "单人彩排"))
+        else:
+            st.caption(tr(f"Room code · {code}", f"房间码 · {code}"))
+            st.text_input(tr("Invite link", "邀请链接"), value=invite_url(code), disabled=True)
+        room_clock(view)
+        show_roster(view)
+        with st.expander(tr("Your seat code", "你的席位码")):
+            st.caption(tr("Save this code to reconnect to your seat. Keep it private.",
+                          "保存席位码可在断开连接后找回席位。请勿分享。"))
+            st.code(f"{code}-{token}", language=None)
+    if st.button(tr("Back to studio", "返回剧本工坊")):
+        return_to_studio()
 
 
 @st.fragment(run_every=2)
@@ -486,36 +500,25 @@ def game(language):
         view = rooms.room_view(code, token)
     except rooms.RoomError as error:
         st.error(room_error(error))
-    else:
-        st.title(view["title"])
-        if view["solo"]:
-            st.caption(tr("Solo rehearsal", "单人彩排"))
-        else:
-            st.caption(tr(f"Room code · {code}", f"房间码 · {code}"))
-        error = st.session_state.get("action_error")
-        if error:
-            st.error(tr(*error))
-        room_clock(view)
-        stage = view["stage"]
-        if stage == "lobby":
-            lobby(view)
-        elif stage == "investigation":
-            investigation(view, language)
-        elif stage == "voting":
-            voting(view)
-        elif stage == "reveal":
-            reveal(view)
-        with st.expander(tr("Your seat code", "你的席位码")):
-            st.caption(tr("Save this code to reconnect to your seat. Keep it private.",
-                          "保存席位码可在断开连接后找回席位。请勿分享。"))
-            st.code(f"{code}-{token}", language=None)
-    if st.button(tr("Back to studio", "返回剧本工坊")):
-        return_to_studio()
+        return
+    st.title(view["title"])
+    error = st.session_state.get("action_error")
+    if error:
+        st.error(tr(*error))
+    stage = view["stage"]
+    if stage == "lobby":
+        lobby(view)
+    elif stage == "investigation":
+        investigation(view, language)
+    elif stage == "voting":
+        voting(view)
+    elif stage == "reveal":
+        reveal(view)
 
 
 def main():
     st.set_page_config(page_title="Keeper · Mystery Story Studio", layout="wide")
-    language = st.radio(
+    language = st.sidebar.radio(
         "Interface language · 界面语言",
         ("en", "zh"),
         format_func={"en": "English", "zh": "中文"}.get,
@@ -523,6 +526,8 @@ def main():
         key="language",
     )
     if "seat" in st.session_state:
+        with st.sidebar:
+            room_sidebar()
         game(language)
     else:
         studio(language)

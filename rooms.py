@@ -109,14 +109,6 @@ def _field(value, limit, english, chinese):
     return value
 
 
-def _name(value):
-    return _field(value, 28, "Enter a nickname of 1 to 28 characters.", "请输入 1 到 28 个字的昵称。")
-
-
-def _message(value):
-    return _field(value, 500, "Enter a message of 1 to 500 characters.", "请输入 1 到 500 个字。")
-
-
 def _token_hash(token):
     # 数据库里只存 hash，泄库也不泄露席位 token
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{48}", token):
@@ -169,7 +161,7 @@ def _validate_case(case):
 
 def create_room(case, name, minutes, solo=False):
     # 返回 (房间码, 房主自己的席位 token)
-    name = _name(name)
+    name = _field(name, 28, "Enter a nickname of 1 to 28 characters.", "请输入 1 到 28 个字的昵称。")
     case_json = _validate_case(case)
     if type(minutes) is not int or not 3 <= minutes <= 120:
         raise RoomError(
@@ -212,7 +204,7 @@ def create_room(case, name, minutes, solo=False):
 
 def join_room(code, name):
     # 给新玩家排上第一个没人占的角色，返回他的席位 token
-    code, name = _code(code), _name(name)
+    code, name = _code(code), _field(name, 28, "Enter a nickname of 1 to 28 characters.", "请输入 1 到 28 个字的昵称。")
     with _db(write=True) as connection:
         case, state = _load(connection, code)
         if state["solo"]:
@@ -456,7 +448,7 @@ def _add_question(case, state, seat, action, inputs):
     if action == "hint":
         text = "Could we have a hint?" if language == "en" else "可以给一点提示吗？"
     else:
-        text = _message(inputs.get("text"))
+        text = _field(inputs.get("text"), 500, "Enter a message of 1 to 500 characters.", "请输入 1 到 500 个字。")
 
     role_id = seat["roleId"] if scope == "private" else None
     if role_id:
@@ -532,7 +524,7 @@ def _apply(case, state, seat, action, inputs, now):
             return _add_question(case, state, seat, action, inputs)
         _record(
             state["history"], speaker=_speaker(case, state, seat),
-            kind="player", text=_message(inputs.get("text")), roleId=seat["roleId"], sender=seat["hash"],
+            kind="player", text=_field(inputs.get("text"), 500, "Enter a message of 1 to 500 characters.", "请输入 1 到 500 个字。"), roleId=seat["roleId"], sender=seat["hash"],
         )
         return None
 
