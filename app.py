@@ -124,9 +124,11 @@ def story_editor(language):
                 with st.spinner(tr("Generating the case and evidence index…", "正在生成案件和证据索引…")):
                     try:
                         case = rag.compile_story(draft, language=language)
-                    except (ValueError, rag.ModelError):
+                    except (ValueError, rag.ModelError) as error:
                         st.error(tr("The case could not be generated. Try again or add more detail to the story.",
                                     "暂时无法生成案件。请重试，或补充故事细节。"))
+                        # 把底层原因也显示出来，方便定位是 key 没配还是接口报错
+                        st.caption(f"Error detail: {error}")
                     else:
                         st.session_state["case"] = case
                         st.session_state["compiled_input"] = (draft, language)
